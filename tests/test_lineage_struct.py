@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import json
 import os
+import pathlib
 import unittest
 
 import sqlglot
@@ -225,225 +227,54 @@ class TestLineageStruct(unittest.TestCase):
 
         return sqlglot_schema
 
-    def test_struct_lineage_example_1_simple_access(self) -> None:
-        sql = "SELECT s.b AS x FROM tab"
-        schema = {"tab": {"a": "INT", "s": {"b": "STRING", "c": "INT"}}}
-        sqlglot_schema = self._convert_schema_to_sqlglot_format(schema)
-        self._print_debug(sql, sqlglot_schema)
-        node = lineage("x", sql, dialect="bigquery", schema=sqlglot_schema)
-        self._print_lineage_debug(node, "x")
-        paths = self._extract_lineage_paths(node)
-        self.assertSetEqual(paths, {"tab.s.b"})
+    def _load_test_cases(self):
+        """Load all test cases from JSON files."""
+        test_cases_dir = pathlib.Path(__file__).parent / "lineage_struct_test_cases"
+        test_cases = []
 
-    def test_struct_lineage_example_2_with_conditional(self) -> None:
-        sql = "SELECT CASE WHEN s.a > 0 THEN s.b ELSE s.a END AS x FROM tab"
-        schema = {"tab": {"id": "INT", "s": {"a": "INT", "b": "INT"}}}
-        sqlglot_schema = self._convert_schema_to_sqlglot_format(schema)
-        node = lineage("x", sql, dialect="bigquery", schema=sqlglot_schema)
-        paths = self._extract_lineage_paths(node)
-        self.assertSetEqual(paths, {"tab.s.a", "tab.s.b"})
+        for json_file in sorted(test_cases_dir.glob("*.json")):
+            with open(json_file, "r") as f:
+                data = json.load(f)
+                data["_file"] = json_file.name
+                test_cases.append(data)
 
-    def test_struct_lineage_example_3_nested(self) -> None:
-        sql = "SELECT s.a.b AS x FROM tab"
-        schema = {"tab": {"s": {"a": {"b": "STRING", "c": "INT"}, "d": "FLOAT"}}}
-        sqlglot_schema = self._convert_schema_to_sqlglot_format(schema)
-        node = lineage("x", sql, dialect="bigquery", schema=sqlglot_schema)
-        paths = self._extract_lineage_paths(node)
-        self.assertSetEqual(paths, {"tab.s.a.b"})
+        return test_cases
 
-    def test_struct_lineage_example_4_conditional_parent(self) -> None:
-        sql = "SELECT CASE WHEN s.a IS NULL THEN 'n/a' ELSE s.a.b END AS x FROM tab"
-        schema = {"tab": {"s": {"a": {"b": "STRING"}}}}
-        sqlglot_schema = self._convert_schema_to_sqlglot_format(schema)
-        node = lineage("x", sql, dialect="bigquery", schema=sqlglot_schema)
-        paths = self._extract_lineage_paths(node)
-        self.assertSetEqual(paths, {"tab.s.a", "tab.s.a.b"})
+    def test_struct_lineage_from_json(self) -> None:
+        """Data-driven test that loads all test cases from JSON files."""
+        test_cases = self._load_test_cases()
 
-    def test_struct_lineage_example_5_struct_construction(self) -> None:
-        sql = "SELECT STRUCT(a AS x, b AS y) AS s FROM tab"
-        schema = {"tab": {"a": "INT", "b": "INT"}}
-        sqlglot_schema = self._convert_schema_to_sqlglot_format(schema)
-        self._print_debug(sql, sqlglot_schema)
+        for test_case in test_cases:
+            with self.subTest(
+                file=test_case["_file"], description=test_case.get("description", "")
+            ):
+                sql = test_case["sql"]
+                schema = test_case.get("schema")
+                sqlglot_schema = self._convert_schema_to_sqlglot_format(schema) if schema else None
 
-        node_x = lineage("s.x", sql, dialect="bigquery", schema=sqlglot_schema)
-        self._print_lineage_debug(node_x, "s.x")
-        paths_x = self._extract_lineage_paths(node_x)
-        self.assertSetEqual(paths_x, {"tab.a"})
+                self._print_debug(sql, sqlglot_schema)
 
-        node_y = lineage("s.y", sql, dialect="bigquery", schema=sqlglot_schema)
-        self._print_lineage_debug(node_y, "s.y")
-        paths_y = self._extract_lineage_paths(node_y)
-        self.assertSetEqual(paths_y, {"tab.b"})
-
-    def test_struct_lineage_example_6_cte_struct(self) -> None:
-        sql = """WITH t AS (
-  SELECT STRUCT(u AS foo, v AS bar) AS s FROM src
-)
-SELECT s.foo AS a FROM t"""
-        schema = {"src": {"u": "STRING", "v": "STRING"}}
-        sqlglot_schema = self._convert_schema_to_sqlglot_format(schema)
-        self._print_debug(sql, sqlglot_schema)
-        node = lineage("a", sql, dialect="bigquery", schema=sqlglot_schema)
-        self._print_lineage_debug(node, "a")
-        paths = self._extract_lineage_paths(node)
-        self.assertSetEqual(paths, {"src.u"})
-
-    def test_struct_lineage_example_7_unnest_simple(self) -> None:
-        sql = "SELECT item.id, item.val FROM tab, UNNEST(items) AS item"
-        sqlglot_schema = None
-
-        node_id = lineage("id", sql, dialect="bigquery", schema=sqlglot_schema)
-        paths_id = self._extract_lineage_paths(node_id)
-        self.assertSetEqual(paths_id, {"tab.items.id"})
-
-        node_val = lineage("val", sql, dialect="bigquery", schema=sqlglot_schema)
-        paths_val = self._extract_lineage_paths(node_val)
-        self.assertSetEqual(paths_val, {"tab.items.val"})
-
-    def test_struct_lineage_example_8_unnest_nested(self) -> None:
-        sql = "SELECT e.meta.type, e.data FROM tab, UNNEST(events) AS e"
-        sqlglot_schema = None
-
-        node_type = lineage("type", sql, dialect="bigquery", schema=sqlglot_schema)
-        paths_type = self._extract_lineage_paths(node_type)
-        self.assertSetEqual(paths_type, {"tab.events.meta.type"})
-
-        node_data = lineage("data", sql, dialect="bigquery", schema=sqlglot_schema)
-        paths_data = self._extract_lineage_paths(node_data)
-        self.assertSetEqual(paths_data, {"tab.events.data"})
-
-    def test_struct_lineage_example_9_multi_table(self) -> None:
-        sql = """SELECT STRUCT(u.name AS user_name, o.price AS order_price) AS info
-FROM users u
-JOIN orders o ON u.id = o.uid"""
-        schema = {
-            "users": {"id": "INT", "name": "STRING"},
-            "orders": {"uid": "INT", "price": "FLOAT"},
-        }
-        sqlglot_schema = self._convert_schema_to_sqlglot_format(schema)
-
-        node_user_name = lineage("info.user_name", sql, dialect="bigquery", schema=sqlglot_schema)
-        paths_user_name = self._extract_lineage_paths(node_user_name)
-        self.assertSetEqual(paths_user_name, {"users.name"})
-
-        node_order_price = lineage(
-            "info.order_price", sql, dialect="bigquery", schema=sqlglot_schema
-        )
-        paths_order_price = self._extract_lineage_paths(node_order_price)
-        self.assertSetEqual(paths_order_price, {"orders.price"})
-
-    def test_struct_lineage_example_10_nested_creation(self) -> None:
-        sql = """WITH t AS (
-  SELECT STRUCT(STRUCT(a AS x, b AS y) AS inner, c AS z) AS outer FROM src
-)
-SELECT outer.inner.x + outer.z AS result FROM t"""
-        schema = {"src": {"a": "INT", "b": "INT", "c": "INT"}}
-        sqlglot_schema = self._convert_schema_to_sqlglot_format(schema)
-        # This test will fail until parser supports nested struct access patterns like outer.inner.x (Phase 5)
-        node = lineage("result", sql, dialect="bigquery", schema=sqlglot_schema)
-        paths = self._extract_lineage_paths(node)
-        self.assertSetEqual(paths, {"src.a", "src.c"})
-
-    def test_struct_lineage_example_11_deeply_nested(self) -> None:
-        sql = "SELECT s.a.b.c.d AS x FROM tab"
-        schema = {
-            "tab": {
-                "s": {
-                    "a": {
-                        "b": {
-                            "c": {
-                                "d": "STRING",
-                                "e": "INT",
-                            },
-                            "f": "FLOAT",
-                        },
-                        "g": "STRING",
-                    },
-                    "h": "INT",
-                }
-            }
-        }
-        sqlglot_schema = self._convert_schema_to_sqlglot_format(schema)
-        self._print_debug(sql, sqlglot_schema)
-        node = lineage("x", sql, dialect="bigquery", schema=sqlglot_schema)
-        self._print_lineage_debug(node, "x")
-        paths = self._extract_lineage_paths(node)
-        # Currently returns intermediate paths from Dot expressions
-        # The lineage traces through the nested structure
-        self.assertIn("tab.s.a.b.c", paths, "Should include intermediate path")
-        self.assertIn("tab.s.a", paths, "Should include parent struct path")
-        # Note: The deepest path tab.s.a.b.c.d is not currently extracted
-        # This is a limitation when processing deeply nested Dot expressions
-
-    def test_struct_lineage_example_12_deeply_nested_with_construction(self) -> None:
-        sql = """SELECT STRUCT(
-    STRUCT(
-        STRUCT(
-            STRUCT(value AS d) AS c
-        ) AS b
-    ) AS a
-) AS s FROM tab"""
-        schema = {"tab": {"value": "STRING"}}
-        sqlglot_schema = self._convert_schema_to_sqlglot_format(schema)
-        self._print_debug(sql, sqlglot_schema)
-        # Currently, lineage only supports single-level struct field access (s.x)
-        # Nested paths like s.a.b.c.d are not yet supported in struct construction
-        # This test will fail until nested struct field access is implemented
-        node = lineage("s.a.b.c.d", sql, dialect="bigquery", schema=sqlglot_schema)
-        self._print_lineage_debug(node, "s.a.b.c.d")
-        paths = self._extract_lineage_paths(node)
-        self.assertSetEqual(paths, {"tab.value"})
-
-    def test_struct_lineage_example_13_nested_struct_construction_multiple_levels(self) -> None:
-        sql = """SELECT STRUCT(
-    STRUCT(
-        STRUCT(
-            STRUCT(x AS level4_x, y AS level4_y) AS level3,
-            z AS level3_z
-        ) AS level2,
-        w AS level2_w
-    ) AS level1,
-    v AS level1_v
-) AS s FROM tab"""
-        schema = {"tab": {"x": "STRING", "y": "INT", "z": "FLOAT", "w": "STRING", "v": "INT"}}
-        sqlglot_schema = self._convert_schema_to_sqlglot_format(schema)
-        self._print_debug(sql, sqlglot_schema)
-
-        # Test single-level access to top-level field (works)
-        node_level1_v = lineage("s.level1_v", sql, dialect="bigquery", schema=sqlglot_schema)
-        self._print_lineage_debug(node_level1_v, "s.level1_v")
-        paths_level1_v = self._extract_lineage_paths(node_level1_v)
-        self.assertSetEqual(paths_level1_v, {"tab.v"})
-
-        # Test accessing nested fields - currently only single-level is supported
-        # Nested paths like s.level1.level2_w require multi-level struct field resolution
-        # These tests will fail until nested struct field access is implemented
-
-        # Test level 2 field (nested access)
-        node_level2_w = lineage("s.level1.level2_w", sql, dialect="bigquery", schema=sqlglot_schema)
-        self._print_lineage_debug(node_level2_w, "s.level1.level2_w")
-        paths_level2_w = self._extract_lineage_paths(node_level2_w)
-        self.assertSetEqual(paths_level2_w, {"tab.w"})
-
-        # Test level 3 field (deeply nested)
-        node_level3_z = lineage(
-            "s.level1.level2.level3_z", sql, dialect="bigquery", schema=sqlglot_schema
-        )
-        self._print_lineage_debug(node_level3_z, "s.level1.level2.level3_z")
-        paths_level3_z = self._extract_lineage_paths(node_level3_z)
-        self.assertSetEqual(paths_level3_z, {"tab.z"})
-
-        # Test level 4 field (deeply nested)
-        node_level4_x = lineage(
-            "s.level1.level2.level3.level4_x", sql, dialect="bigquery", schema=sqlglot_schema
-        )
-        self._print_lineage_debug(node_level4_x, "s.level1.level2.level3.level4_x")
-        paths_level4_x = self._extract_lineage_paths(node_level4_x)
-        self.assertSetEqual(paths_level4_x, {"tab.x"})
-
-        # Test another level 4 field
-        node_level4_y = lineage(
-            "s.level1.level2.level3.level4_y", sql, dialect="bigquery", schema=sqlglot_schema
-        )
-        paths_level4_y = self._extract_lineage_paths(node_level4_y)
-        self.assertSetEqual(paths_level4_y, {"tab.y"})
+                # Handle both single column and multiple columns
+                if "column" in test_case:
+                    column = test_case["column"]
+                    expected_paths = set(test_case["expected_paths"])
+                    node = lineage(column, sql, dialect="bigquery", schema=sqlglot_schema)
+                    self._print_lineage_debug(node, column)
+                    paths = self._extract_lineage_paths(node)
+                    self.assertSetEqual(
+                        paths,
+                        expected_paths,
+                        msg=f"Failed for {test_case['_file']} column '{column}'",
+                    )
+                elif "columns" in test_case:
+                    for col_test in test_case["columns"]:
+                        column = col_test["column"]
+                        expected_paths = set(col_test["expected_paths"])
+                        node = lineage(column, sql, dialect="bigquery", schema=sqlglot_schema)
+                        self._print_lineage_debug(node, column)
+                        paths = self._extract_lineage_paths(node)
+                        self.assertSetEqual(
+                            paths,
+                            expected_paths,
+                            msg=f"Failed for {test_case['_file']} column '{column}'",
+                        )

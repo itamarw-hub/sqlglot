@@ -1,0 +1,14 @@
+{
+  "description": "Nested struct creation with access - parser limitation",
+  "sql": "WITH t AS (\n  SELECT STRUCT(STRUCT(a AS x, b AS y) AS inner, c AS z) AS outer FROM src\n)\nSELECT outer.inner.x + outer.z AS result FROM t",
+  "schema": {
+    "src": {
+      "a": "INT",
+      "b": "INT",
+      "c": "INT"
+    }
+  },
+  "column": "result",
+  "expected_paths": ["src.a", "src.c"],
+  "note": "This test will fail until parser supports nested struct access patterns like outer.inner.x (Phase 5)"
+}

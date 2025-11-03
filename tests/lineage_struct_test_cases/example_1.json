@@ -1,0 +1,15 @@
+{
+  "description": "Simple struct field access",
+  "sql": "SELECT s.b AS x FROM tab",
+  "schema": {
+    "tab": {
+      "a": "INT",
+      "s": {
+        "b": "STRING",
+        "c": "INT"
+      }
+    }
+  },
+  "column": "x",
+  "expected_paths": ["tab.s.b"]
+}

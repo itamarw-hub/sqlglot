@@ -1,0 +1,15 @@
+{
+  "description": "UNNEST nested structs",
+  "sql": "SELECT e.meta.type, e.data FROM tab, UNNEST(events) AS e",
+  "schema": null,
+  "columns": [
+    {
+      "column": "type",
+      "expected_paths": ["tab.events.meta.type"]
+    },
+    {
+      "column": "data",
+      "expected_paths": ["tab.events.data"]
+    }
+  ]
+}

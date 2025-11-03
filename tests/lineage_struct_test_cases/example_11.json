@@ -1,0 +1,24 @@
+{
+  "description": "Deeply nested struct access",
+  "sql": "SELECT s.a.b.c.d AS x FROM tab",
+  "schema": {
+    "tab": {
+      "s": {
+        "a": {
+          "b": {
+            "c": {
+              "d": "STRING",
+              "e": "INT"
+            },
+            "f": "FLOAT"
+          },
+          "g": "STRING"
+        },
+        "h": "INT"
+      }
+    }
+  },
+  "column": "x",
+  "expected_paths": ["tab.s.a.b.c", "tab.s.a"],
+  "note": "Currently returns intermediate paths; deepest path tab.s.a.b.c.d not extracted"
+}

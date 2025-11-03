@@ -1,0 +1,20 @@
+{
+  "description": "Struct construction with field access",
+  "sql": "SELECT STRUCT(a AS x, b AS y) AS s FROM tab",
+  "schema": {
+    "tab": {
+      "a": "INT",
+      "b": "INT"
+    }
+  },
+  "columns": [
+    {
+      "column": "s.x",
+      "expected_paths": ["tab.a"]
+    },
+    {
+      "column": "s.y",
+      "expected_paths": ["tab.b"]
+    }
+  ]
+}

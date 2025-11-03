@@ -1,0 +1,39 @@
+{
+  "description": "Multi-level nested struct construction",
+  "sql": "SELECT STRUCT(\n    STRUCT(\n        STRUCT(\n            STRUCT(x AS level4_x, y AS level4_y) AS level3,\n            z AS level3_z\n        ) AS level2,\n        w AS level2_w\n    ) AS level1,\n    v AS level1_v\n) AS s FROM tab",
+  "schema": {
+    "tab": {
+      "x": "STRING",
+      "y": "INT",
+      "z": "FLOAT",
+      "w": "STRING",
+      "v": "INT"
+    }
+  },
+  "columns": [
+    {
+      "column": "s.level1_v",
+      "expected_paths": ["tab.v"]
+    },
+    {
+      "column": "s.level1.level2_w",
+      "expected_paths": ["tab.w"],
+      "note": "Will fail until multi-level struct field access is implemented"
+    },
+    {
+      "column": "s.level1.level2.level3_z",
+      "expected_paths": ["tab.z"],
+      "note": "Will fail until deeply nested struct field access is implemented"
+    },
+    {
+      "column": "s.level1.level2.level3.level4_x",
+      "expected_paths": ["tab.x"],
+      "note": "Will fail until very deeply nested struct field access is implemented"
+    },
+    {
+      "column": "s.level1.level2.level3.level4_y",
+      "expected_paths": ["tab.y"],
+      "note": "Will fail until very deeply nested struct field access is implemented"
+    }
+  ]
+}

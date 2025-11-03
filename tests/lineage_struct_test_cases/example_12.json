@@ -1,0 +1,12 @@
+{
+  "description": "Deeply nested struct construction",
+  "sql": "SELECT STRUCT(\n    STRUCT(\n        STRUCT(\n            STRUCT(value AS d) AS c\n        ) AS b\n    ) AS a\n) AS s FROM tab",
+  "schema": {
+    "tab": {
+      "value": "STRING"
+    }
+  },
+  "column": "s.a.b.c.d",
+  "expected_paths": ["tab.value"],
+  "note": "This test will fail until nested struct field access is implemented"
+}

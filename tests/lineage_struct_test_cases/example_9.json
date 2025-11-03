@@ -1,0 +1,24 @@
+{
+  "description": "Multi-table join with struct",
+  "sql": "SELECT STRUCT(u.name AS user_name, o.price AS order_price) AS info\nFROM users u\nJOIN orders o ON u.id = o.uid",
+  "schema": {
+    "users": {
+      "id": "INT",
+      "name": "STRING"
+    },
+    "orders": {
+      "uid": "INT",
+      "price": "FLOAT"
+    }
+  },
+  "columns": [
+    {
+      "column": "info.user_name",
+      "expected_paths": ["users.name"]
+    },
+    {
+      "column": "info.order_price",
+      "expected_paths": ["orders.price"]
+    }
+  ]
+}

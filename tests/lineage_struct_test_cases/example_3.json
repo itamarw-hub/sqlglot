@@ -1,0 +1,17 @@
+{
+  "description": "Nested struct access",
+  "sql": "SELECT s.a.b AS x FROM tab",
+  "schema": {
+    "tab": {
+      "s": {
+        "a": {
+          "b": "STRING",
+          "c": "INT"
+        },
+        "d": "FLOAT"
+      }
+    }
+  },
+  "column": "x",
+  "expected_paths": ["tab.s.a.b"]
+}

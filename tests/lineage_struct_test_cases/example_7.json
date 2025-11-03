@@ -1,0 +1,15 @@
+{
+  "description": "UNNEST simple",
+  "sql": "SELECT item.id, item.val FROM tab, UNNEST(items) AS item",
+  "schema": null,
+  "columns": [
+    {
+      "column": "id",
+      "expected_paths": ["tab.items.id"]
+    },
+    {
+      "column": "val",
+      "expected_paths": ["tab.items.val"]
+    }
+  ]
+}

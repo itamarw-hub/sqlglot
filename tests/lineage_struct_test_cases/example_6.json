@@ -1,0 +1,12 @@
+{
+  "description": "CTE with struct construction",
+  "sql": "WITH t AS (\n  SELECT STRUCT(u AS foo, v AS bar) AS s FROM src\n)\nSELECT s.foo AS a FROM t",
+  "schema": {
+    "src": {
+      "u": "STRING",
+      "v": "STRING"
+    }
+  },
+  "column": "a",
+  "expected_paths": ["src.u"]
+}

@@ -1,0 +1,15 @@
+{
+  "description": "Struct field access with conditional",
+  "sql": "SELECT CASE WHEN s.a > 0 THEN s.b ELSE s.a END AS x FROM tab",
+  "schema": {
+    "tab": {
+      "id": "INT",
+      "s": {
+        "a": "INT",
+        "b": "INT"
+      }
+    }
+  },
+  "column": "x",
+  "expected_paths": ["tab.s.a", "tab.s.b"]
+}

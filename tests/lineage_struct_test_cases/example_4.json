@@ -1,0 +1,15 @@
+{
+  "description": "Conditional parent struct access",
+  "sql": "SELECT CASE WHEN s.a IS NULL THEN 'n/a' ELSE s.a.b END AS x FROM tab",
+  "schema": {
+    "tab": {
+      "s": {
+        "a": {
+          "b": "STRING"
+        }
+      }
+    }
+  },
+  "column": "x",
+  "expected_paths": ["tab.s.a", "tab.s.a.b"]
+}
