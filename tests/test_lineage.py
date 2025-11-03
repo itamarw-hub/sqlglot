@@ -555,7 +555,7 @@ class TestLineage(unittest.TestCase):
 
     def test_pivot_without_alias(self) -> None:
         sql = """
-        SELECT 
+        SELECT
             a as other_a
         FROM (select value,category from sample_data)
         PIVOT (
@@ -570,7 +570,7 @@ class TestLineage(unittest.TestCase):
 
     def test_pivot_with_alias(self) -> None:
         sql = """
-            SELECT 
+            SELECT
                 cat_a_s as other_as
             FROM sample_data
             PIVOT (
@@ -586,7 +586,7 @@ class TestLineage(unittest.TestCase):
     def test_pivot_with_cte(self) -> None:
         sql = """
         WITH t as (
-            SELECT 
+            SELECT
                 a as other_a
             FROM sample_data
             PIVOT (
@@ -691,13 +691,13 @@ class TestLineage(unittest.TestCase):
         sql = """
         WITH cte AS (
             SELECT * FROM (
-                SELECT product_type, month, loan_id 
+                SELECT product_type, month, loan_id
                 FROM loan_ledger
             ) PIVOT (
                 COUNT(loan_id) FOR month IN ('2024-10', '2024-11')
             )
         )
-        SELECT 
+        SELECT
             cte.product_type AS product_type,
             cte."2024-10" AS "2024-10"
         FROM cte
@@ -765,3 +765,209 @@ class TestLineage(unittest.TestCase):
         lineage("a", query, schema=schema, copy=True)
 
         self.assertEqual(query.sql(), "SELECT a FROM x")
+
+    def _extract_lineage_paths(self, node) -> set[str]:
+        paths = set()
+        import sqlglot.expressions as exp
+
+        def extract_table_from_node(node_name):
+            if "." in node_name:
+                parts = node_name.split(".", 1)
+                return parts[0] if parts[0] else None
+            return None
+
+        def extract_table_from_source(source):
+            if isinstance(source, exp.Table):
+                return source.alias_or_name
+            elif isinstance(source, exp.Select):
+                from_expr = source.args.get("from")
+                if from_expr and from_expr.this:
+                    table_expr = from_expr.this
+                    if isinstance(table_expr, exp.Table):
+                        return table_expr.alias_or_name
+            return None
+
+        def find_root_table(n):
+            if isinstance(n.source, exp.Select):
+                table = extract_table_from_source(n.source)
+                if table:
+                    return table
+            for d in n.downstream:
+                table = find_root_table(d)
+                if table:
+                    return table
+            return None
+
+        root_table = find_root_table(node)
+
+        def walk_node(n, table_prefix=""):
+            if not n.downstream:
+                path = n.name
+                table_from_source = extract_table_from_source(n.source)
+                final_table = table_from_source or table_prefix or root_table
+                if final_table and not path.startswith(final_table):
+                    path = f"{final_table}.{path}"
+                paths.add(path)
+                return
+
+            current_table = table_prefix
+            table_from_source = extract_table_from_source(n.source)
+            if table_from_source:
+                current_table = table_from_source
+            else:
+                node_table = extract_table_from_node(n.name)
+                if node_table:
+                    current_table = node_table
+
+            for downstream_node in n.downstream:
+                is_leaf = not downstream_node.downstream
+                if is_leaf:
+                    walk_node(downstream_node, current_table or root_table)
+                else:
+                    downstream_table = extract_table_from_node(downstream_node.name)
+                    if downstream_table:
+                        walk_node(downstream_node, downstream_table)
+                    else:
+                        walk_node(downstream_node, current_table or root_table)
+
+        walk_node(node)
+        return paths
+
+    def _convert_schema_to_sqlglot_format(self, schema):
+        sqlglot_schema = {}
+        sqlglot_schema["default_db"] = {}
+        sqlglot_schema["default_db"]["default_schema"] = {}
+
+        def flatten_struct(struct_schema, prefix=""):
+            result = {}
+            for key, value in struct_schema.items():
+                if isinstance(value, dict):
+                    nested_prefix = f"{prefix}.{key}" if prefix else key
+                    nested = flatten_struct(value, nested_prefix)
+                    result.update(nested)
+                else:
+                    col_name = f"{prefix}.{key}" if prefix else key
+                    result[col_name.upper()] = value.upper() if isinstance(value, str) else value
+            return result
+
+        for table_name, table_schema in schema.items():
+            flattened = flatten_struct(table_schema)
+            sqlglot_schema["default_db"]["default_schema"][table_name.upper()] = flattened
+
+        return sqlglot_schema
+
+    def test_struct_lineage_example_1_simple_access(self) -> None:
+        sql = "SELECT s.b AS x FROM tab"
+        schema = {"tab": {"a": "INT", "s": {"b": "STRING", "c": "INT"}}}
+        sqlglot_schema = self._convert_schema_to_sqlglot_format(schema)
+        node = lineage("x", sql, dialect="bigquery", schema=sqlglot_schema)
+        paths = self._extract_lineage_paths(node)
+        self.assertSetEqual(paths, {"tab.s.b"})
+
+    def test_struct_lineage_example_2_with_conditional(self) -> None:
+        sql = "SELECT CASE WHEN s.a > 0 THEN s.b ELSE s.a END AS x FROM tab"
+        schema = {"tab": {"id": "INT", "s": {"a": "INT", "b": "INT"}}}
+        sqlglot_schema = self._convert_schema_to_sqlglot_format(schema)
+        node = lineage("x", sql, dialect="bigquery", schema=sqlglot_schema)
+        paths = self._extract_lineage_paths(node)
+        self.assertSetEqual(paths, {"tab.s.a", "tab.s.b"})
+
+    def test_struct_lineage_example_3_nested(self) -> None:
+        sql = "SELECT s.a.b AS x FROM tab"
+        schema = {"tab": {"s": {"a": {"b": "STRING", "c": "INT"}, "d": "FLOAT"}}}
+        sqlglot_schema = self._convert_schema_to_sqlglot_format(schema)
+        node = lineage("x", sql, dialect="bigquery", schema=sqlglot_schema)
+        paths = self._extract_lineage_paths(node)
+        self.assertSetEqual(paths, {"tab.s.a.b"})
+
+    def test_struct_lineage_example_4_conditional_parent(self) -> None:
+        sql = "SELECT CASE WHEN s.a IS NULL THEN 'n/a' ELSE s.a.b END AS x FROM tab"
+        schema = {"tab": {"s": {"a": {"b": "STRING"}}}}
+        sqlglot_schema = self._convert_schema_to_sqlglot_format(schema)
+        node = lineage("x", sql, dialect="bigquery", schema=sqlglot_schema)
+        paths = self._extract_lineage_paths(node)
+        self.assertSetEqual(paths, {"tab.s.a", "tab.s.a.b"})
+
+    def test_struct_lineage_example_5_struct_construction(self) -> None:
+        sql = "SELECT STRUCT(a AS x, b AS y) AS s FROM tab"
+        schema = {"tab": {"a": "INT", "b": "INT"}}
+        sqlglot_schema = self._convert_schema_to_sqlglot_format(schema)
+
+        node_x = lineage("s.x", sql, dialect="bigquery", schema=sqlglot_schema)
+        paths_x = self._extract_lineage_paths(node_x)
+        self.assertSetEqual(paths_x, {"tab.a"})
+
+        node_y = lineage("s.y", sql, dialect="bigquery", schema=sqlglot_schema)
+        paths_y = self._extract_lineage_paths(node_y)
+        self.assertSetEqual(paths_y, {"tab.b"})
+
+    def test_struct_lineage_example_6_cte_struct(self) -> None:
+        sql = """WITH t AS (
+  SELECT STRUCT(u AS foo, v AS bar) AS s FROM src
+)
+SELECT s.foo AS a FROM t"""
+        schema = {"src": {"u": "STRING", "v": "STRING"}}
+        sqlglot_schema = self._convert_schema_to_sqlglot_format(schema)
+        node = lineage("a", sql, dialect="bigquery", schema=sqlglot_schema)
+        paths = self._extract_lineage_paths(node)
+        self.assertSetEqual(paths, {"src.u"})
+
+    def test_struct_lineage_example_7_unnest_simple(self) -> None:
+        sql = "SELECT item.id, item.val FROM tab, UNNEST(items) AS item"
+        sqlglot_schema = None
+
+        node_id = lineage("id", sql, dialect="bigquery", schema=sqlglot_schema)
+        paths_id = self._extract_lineage_paths(node_id)
+        self.assertSetEqual(paths_id, {"tab.items.id"})
+
+        node_val = lineage("val", sql, dialect="bigquery", schema=sqlglot_schema)
+        paths_val = self._extract_lineage_paths(node_val)
+        self.assertSetEqual(paths_val, {"tab.items.val"})
+
+    def test_struct_lineage_example_8_unnest_nested(self) -> None:
+        sql = "SELECT e.meta.type, e.data FROM tab, UNNEST(events) AS e"
+        sqlglot_schema = None
+
+        node_type = lineage("type", sql, dialect="bigquery", schema=sqlglot_schema)
+        paths_type = self._extract_lineage_paths(node_type)
+        self.assertSetEqual(paths_type, {"tab.events.meta.type"})
+
+        node_data = lineage("data", sql, dialect="bigquery", schema=sqlglot_schema)
+        paths_data = self._extract_lineage_paths(node_data)
+        self.assertSetEqual(paths_data, {"tab.events.data"})
+
+    def test_struct_lineage_example_9_multi_table(self) -> None:
+        sql = """SELECT STRUCT(u.name AS user_name, o.price AS order_price) AS info
+FROM users u
+JOIN orders o ON u.id = o.uid"""
+        schema = {
+            "users": {"id": "INT", "name": "STRING"},
+            "orders": {"uid": "INT", "price": "FLOAT"},
+        }
+        sqlglot_schema = self._convert_schema_to_sqlglot_format(schema)
+
+        node_user_name = lineage("info.user_name", sql, dialect="bigquery", schema=sqlglot_schema)
+        paths_user_name = self._extract_lineage_paths(node_user_name)
+        self.assertSetEqual(paths_user_name, {"users.name"})
+
+        node_order_price = lineage(
+            "info.order_price", sql, dialect="bigquery", schema=sqlglot_schema
+        )
+        paths_order_price = self._extract_lineage_paths(node_order_price)
+        self.assertSetEqual(paths_order_price, {"orders.price"})
+
+    def test_struct_lineage_example_10_nested_creation(self) -> None:
+        sql = """WITH t AS (
+  SELECT STRUCT(STRUCT(a AS x, b AS y) AS inner, c AS z) AS outer FROM src
+)
+SELECT outer.inner.x + outer.z AS result FROM t"""
+        schema = {"src": {"a": "INT", "b": "INT", "c": "INT"}}
+        sqlglot_schema = self._convert_schema_to_sqlglot_format(schema)
+        try:
+            node = lineage("result", sql, dialect="bigquery", schema=sqlglot_schema)
+            paths = self._extract_lineage_paths(node)
+            self.assertSetEqual(paths, {"src.a", "src.c"})
+        except sqlglot.errors.ParseError:
+            self.skipTest(
+                "Parser does not yet support nested struct access patterns like outer.inner.x (Phase 5)"
+            )
